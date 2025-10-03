@@ -1,0 +1,514 @@
+# 🚀 INSTALACIÓN RÁPIDA - MODO DESARROLLO (Sin Google Cloud)
+
+## 🎯 Objetivo
+
+Instalar y probar el sistema **SIN necesitar Google Cloud** para desarrollo.
+Después solo cambiarás una variable para activar Google Drive.
+
+**Tiempo estimado: 10 minutos**
+
+---
+
+## 📋 PASO 1: Crear Proyecto en Replit (2 min)
+
+### 1.1 Crear Repl
+
+1. Ve a [Replit](https://replit.com)
+2. Click en **"+ Create Repl"**
+3. Template: **Python**
+4. Title: `api-firmas-desarrollo`
+5. Click en **"Create Repl"**
+
+---
+
+## 📁 PASO 2: Crear Estructura (3 min)
+
+### 2.1 Crear Carpetas
+
+En la **Shell** de Replit:
+
+```bash
+mkdir services
+mkdir users
+mkdir firmados
+touch services/__init__.py
+touch users/__init__.py
+```
+
+### 2.2 Crear requirements.txt
+
+Click en **"+ Add file"** → `requirements.txt`
+
+```txt
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+pydantic==2.5.0
+pydantic[email]==2.5.0
+requests==2.31.0
+python-multipart==0.0.6
+PyMuPDF==1.23.8
+Pillow==10.1.0
+python-dotenv==1.0.0
+```
+
+**NOTA**: No incluimos las librerías de Google porque no las necesitamos aún.
+
+### 2.3 Instalar Dependencias
+
+En la **Shell**:
+
+```bash
+pip install -r requirements.txt
+```
+
+Espera 1 minuto.
+
+---
+
+## 💻 PASO 3: Copiar Código (3 min)
+
+Crea estos archivos y copia el código:
+
+### 3.1 main.py
+
+Copia el código del artifact **"MODO DESARROLLO - Sin Google Cloud"** (sección main.py)
+
+### 3.2 services/appsheet_service.py
+
+```python
+import os
+from typing import List, Optional, Dict
+
+class AppSheetService:
+    """Servicio AppSheet - Modo Desarrollo"""
+    
+    def __init__(self):
+        self.configured_users = os.getenv("CONFIGURED_USERS", "user1,user2,user3").split(",")
+        self.user_cache = {}
+    
+    def get_configured_users(self) -> List[str]:
+        return self.configured_users
+    
+    def register_user_data(self, user_id: str, user_data: Dict):
+        self.user_cache[user_id] = user_data
+    
+    def get_user_data(self, user_id: str) -> Optional[Dict]:
+        if user_id in self.user_cache:
+            return self.user_cache[user_id]
+        
+        return {
+            "user_id": user_id,
+            "nombre": f"Usuario {user_id}",
+            "email": f"{user_id}@ejemplo.com",
+            "cached": False
+        }
+```
+
+### 3.3 services/router_factory.py
+
+Copia el código del artifact **"Sistema Completo de Firma de PDFs con AppSheet"** (sección router_factory.py)
+
+**PERO** cambia la línea de importación al inicio:
+
+```python
+# Cambiar esto:
+from services.storage_service import StorageService
+
+# Por esto:
+from services.storage_service_dev import StorageService
+```
+
+### 3.4 services/storage_service_dev.py
+
+Copia el código del artifact **"MODO DESARROLLO"** (sección storage_service.py)
+
+### 3.5 services/pdf_processor.py
+
+Copia el código del artifact **"MODO DESARROLLO"** (sección pdf_processor.py)
+
+### 3.6 users/user1.py
+
+```python
+def pre_process_signature(user_data: dict, request_data: dict) -> dict:
+    print(f"   🔧 Pre-procesamiento para {user_data.get('nombre')}")
+    
+    document_name = request_data.get('document_name', '').lower()
+    
+    if 'contrato' in document_name:
+        request_data['x'] = 400
+        request_data['y'] = 700
+        print(f"   📝 Contrato detectado: firma en (400, 700)")
+    
+    return request_data
+
+def post_process_signature(user_data: dict, result: dict, additional_data: dict) -> dict:
+    print(f"   🔧 Post-procesamiento para {user_data.get('nombre')}")
+    
+    result['signature_metadata'] = {
+        'user_role': 'admin',
+        'processed_by': 'user1_module'
+    }
+    
+    return result
+```
+
+### 3.7 users/user2.py
+
+```python
+def pre_process_signature(user_data: dict, request_data: dict) -> dict:
+    print(f"   🔧 Pre-procesamiento para {user_data.get('nombre')}")
+    
+    # User2 firma en esquina superior
+    request_data['x'] = 50
+    request_data['y'] = 50
+    print(f"   📝 Firma en esquina superior: (50, 50)")
+    
+    return request_data
+
+def post_process_signature(user_data: dict, result: dict, additional_data: dict) -> dict:
+    print(f"   🔧 Post-procesamiento para {user_data.get('nombre')}")
+    
+    result['signature_metadata'] = {
+        'user_role': 'editor',
+        'requires_approval': True
+    }
+    
+    return result
+```
+
+---
+
+## ⚙️ PASO 4: Configurar Variables (1 min)
+
+### 4.1 Configurar Secrets
+
+En Replit, click en el candado 🔒 (Secrets):
+
+**Variable 1:**
+```
+Key: CONFIGURED_USERS
+Value: user1,user2,user3
+```
+
+**Variable 2:**
+```
+Key: USE_GOOGLE_DRIVE
+Value: false
+```
+
+**Variable 3:**
+```
+Key: BASE_URL
+Value: https://api-firmas-desarrollo.tu-usuario.repl.co
+```
+(Reemplaza `tu-usuario` con tu usuario de Replit)
+
+**Variable 4:**
+```
+Key: STORAGE_PATH
+Value: firmados
+```
+
+---
+
+## ▶️ PASO 5: Ejecutar (1 min)
+
+### 5.1 Iniciar Servidor
+
+Click en el botón verde **"Run"** ▶️
+
+Deberías ver:
+
+```
+======================================================================
+📄 Sistema de Firma de PDFs - MODO DESARROLLO
+======================================================================
+💾 MODO: DESARROLLO (Almacenamiento local)
+   Los PDFs firmados se guardan en: firmados/
+   Para activar Drive: USE_GOOGLE_DRIVE=true
+📁 Carpeta 'firmados' creada
+📁 Carpeta 'firmados' montada en /files
+👥 Usuarios: 3
+   - POST /user1/firmar-pdf
+   - POST /user2/firmar-pdf
+   - POST /user3/firmar-pdf
+======================================================================
+📚 Documentación: http://localhost:8000/docs
+======================================================================
+```
+
+### 5.2 Verificar
+
+1. Abre la URL de tu Repl
+2. Deberías ver un JSON con información del sistema
+3. Verifica que diga: `"modo": "DESARROLLO (sin Google Cloud)"`
+
+---
+
+## 🧪 PASO 6: Probar con Archivos Locales (Opcional)
+
+### 6.1 Subir Archivos de Prueba
+
+1. En Replit, click en **"Upload file"** (⋮)
+2. Sube un PDF de prueba: `test.pdf`
+3. Sube una imagen PNG: `firma_test.png`
+
+### 6.2 Probar con Swagger
+
+1. Abre: `https://tu-repl.repl.co/docs`
+2. Busca: **POST /user1/firmar-pdf-test**
+3. Click en **"Try it out"**
+4. Completa los campos:
+   ```
+   pdf_file: [Selecciona test.pdf]
+   signature_file: [Selecciona firma_test.png]
+   user_name: Juan Prueba
+   user_email: [email protected]
+   x: 450
+   y: 700
+   page_number: 0
+   ```
+5. Click en **"Execute"**
+
+### 6.3 Ver Resultado
+
+Deberías recibir:
+
+```json
+{
+  "success": true,
+  "user_id": "user1",
+  "signed_document_url": "https://tu-repl.repl.co/files/user1/test/test_firmagestor_20241003_143000.pdf"
+}
+```
+
+### 6.4 Descargar PDF Firmado
+
+1. Copia la URL del `signed_document_url`
+2. Ábrela en el navegador
+3. Se descargará el PDF con la firma estampada
+4. Verifica que la firma esté en las coordenadas correctas
+
+### 6.5 Ver en el Explorador de Archivos
+
+En Replit, deberías ver:
+
+```
+firmados/
+  └── user1/
+      └── test/
+          └── test_firmagestor_20241003_143000.pdf
+```
+
+---
+
+## 🎯 PASO 7: Probar con URLs Simuladas
+
+### 7.1 Test con cURL
+
+Crea un archivo `test_firma.sh`:
+
+```bash
+curl -X POST "https://tu-repl.repl.co/user1/firmar-pdf" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "user_id": "user1",
+    "user_name": "Juan Pérez",
+    "user_email": "[email protected]",
+    "document_url": "file://test.pdf",
+    "signature_url": "file://firma_test.png",
+    "x": 450,
+    "y": 700,
+    "page_number": 0,
+    "document_name": "contrato_prueba.pdf"
+  }'
+```
+
+Ejecuta en Shell:
+```bash
+bash test_firma.sh
+```
+
+---
+
+## ✅ VERIFICACIÓN
+
+### Checklist de Desarrollo:
+
+- [ ] API corriendo en Replit
+- [ ] Endpoint `/health` retorna status healthy
+- [ ] Endpoint `/config` muestra modo desarrollo
+- [ ] Swagger UI (`/docs`) accesible
+- [ ] Carpeta `firmados/` existe
+- [ ] PDF de prueba firmado correctamente
+- [ ] Firma visible en coordenadas correctas
+- [ ] URL del PDF firmado funciona
+
+---
+
+## 🔄 PASO 8: Activar Google Drive (Cuando estés listo)
+
+### Cuando tengas Google Cloud configurado:
+
+**1. Sube `credentials.json` a Replit**
+
+**2. Actualiza requirements.txt:**
+
+Agrega estas líneas:
+```txt
+google-api-python-client==2.108.0
+google-auth==2.23.4
+google-auth-oauthlib==1.1.0
+google-auth-httplib2==0.1.1
+```
+
+**3. Instala nuevas dependencias:**
+```bash
+pip install -r requirements.txt
+```
+
+**4. Crea `services/google_drive_service.py`:**
+
+Copia el código del artifact **"Almacenamiento en Google Drive"**
+
+**5. Cambia la variable en Secrets:**
+```
+Key: USE_GOOGLE_DRIVE
+Value: true
+```
+
+**6. Reinicia el servidor**
+
+¡Y listo! Ahora usará Google Drive automáticamente.
+
+---
+
+## 📊 Comparación: Desarrollo vs Producción
+
+| Característica | Desarrollo | Producción |
+|----------------|------------|------------|
+| Google Cloud | ❌ No necesita | ✅ Requerido |
+| Almacenamiento | 💾 Local (firmados/) | ☁️ Google Drive |
+| PDFs firmados | En Replit | En Drive (misma carpeta) |
+| Configuración | `USE_GOOGLE_DRIVE=false` | `USE_GOOGLE_DRIVE=true` |
+| Tiempo setup | ⚡ 10 minutos | 🕐 30 minutos |
+
+---
+
+## 🎨 Personalización
+
+### Cambiar Coordenadas por Defecto
+
+Edita `users/user1.py`:
+
+```python
+def pre_process_signature(user_data, request_data):
+    # Todas las firmas de user1 en esquina superior derecha
+    request_data['x'] = 450
+    request_data['y'] = 50
+    return request_data
+```
+
+### Agregar Nuevo Usuario
+
+**1. En Secrets:**
+```
+CONFIGURED_USERS=user1,user2,user3,user4
+```
+
+**2. Crea `users/user4.py`:**
+```python
+def pre_process_signature(user_data, request_data):
+    # Lógica para user4
+    return request_data
+
+def post_process_signature(user_data, result, additional_data):
+    # Post-procesamiento para user4
+    return result
+```
+
+**3. Reinicia el servidor**
+
+---
+
+## 🐛 Solución de Problemas
+
+### Error: "Module not found"
+
+```bash
+pip install -r requirements.txt
+```
+
+### Error: "Permission denied" al guardar
+
+```bash
+mkdir firmados
+chmod 777 firmados
+```
+
+### Los PDFs no se ven
+
+Verifica que la carpeta esté montada:
+```python
+# En main.py debe estar:
+app.mount("/files", StaticFiles(directory="firmados"), name="files")
+```
+
+### El endpoint no existe
+
+Verifica que el usuario esté en `CONFIGURED_USERS`
+
+---
+
+## 📝 Notas Importantes
+
+### Almacenamiento Local
+
+- Los archivos se guardan en `firmados/{user_id}/`
+- Se agregan con sufijo `_firmagestor`
+- Incluyen timestamp para evitar colisiones
+- Son accesibles via `/files/...`
+
+### Limitaciones del Modo Desarrollo
+
+- ❌ No se guarda en la misma carpeta del original (no hay Drive)
+- ❌ No se copian permisos (no hay Drive)
+- ✅ Perfecto para desarrollo y pruebas
+- ✅ Mismo código que producción
+- ✅ Cambio rápido a producción
+
+### Ventajas
+
+- ✅ No necesitas Google Cloud para empezar
+- ✅ Pruebas rápidas
+- ✅ Sin cuotas ni límites de API
+- ✅ Desarrollo offline posible
+
+---
+
+## 🎉 ¡Listo para Desarrollar!
+
+Ahora puedes:
+
+✅ Probar toda la lógica de firma
+✅ Personalizar módulos de usuarios
+✅ Desarrollar la interfaz de AppSheet
+✅ Hacer pruebas sin costos
+
+**Cuando estés listo para producción:**
+1. Configura Google Cloud
+2. Cambia `USE_GOOGLE_DRIVE=true`
+3. ¡Funcionará con Drive automáticamente!
+
+---
+
+## 📞 Siguiente Paso
+
+Una vez que todo funcione en desarrollo:
+
+1. **Configura AppSheet** con las URLs de tu Repl
+2. **Prueba el flujo completo** con documentos locales
+3. **Personaliza la lógica** de cada usuario
+4. **Cuando estés satisfecho**, activa Google Drive
+
+¿Necesitas ayuda con algún paso? ¡Pregúntame! 🚀

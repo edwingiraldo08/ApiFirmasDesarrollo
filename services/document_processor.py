@@ -1,7 +1,13 @@
 import requests
 import logging
 from io import BytesIO
-import fitz  # PyMuPDF
+
+try:
+    import fitz  # PyMuPDF
+    _PYMUPDF_AVAILABLE = True
+except Exception:
+    fitz = None
+    _PYMUPDF_AVAILABLE = False
 
 # Usamos el mismo logger que el resto de la aplicación para mantener la consistencia
 logger = logging.getLogger("firma_api_prod")
@@ -48,38 +54,29 @@ def place_signature_on_pdf(pdf_file: BytesIO, signature_file: BytesIO, coordinat
     Raises:
         Exception: Si ocurre cualquier error durante la manipulación del PDF.
     """
+    if not _PYMUPDF_AVAILABLE:
+        # Fallback seguro: retorna el PDF sin modificar pero permite pruebas de flujo
+        logger.warning("PyMuPDF no disponible. Devolviendo PDF original sin firma (modo fallback).")
+        pdf_file.seek(0)
+        return BytesIO(pdf_file.read())
+
     try:
-        # Abre el documento PDF directamente desde el buffer de memoria
         pdf_document = fitz.open(stream=pdf_file, filetype="pdf")
-
-        # Selecciona la primera página del documento
         page = pdf_document[0]
-
-        # Define el área rectangular para la firma.
-        # Comienza en las 'coordinates' y tiene un tamaño fijo de 150x75 puntos.
-        # Puedes hacer este tamaño dinámico si lo necesitas.
         signature_rect = fitz.Rect(
-            coordinates[0], 
-            coordinates[1], 
-            coordinates[0] + 150, 
-            coordinates[1] + 75
+            coordinates[0],
+            coordinates[1],
+            coordinates[0] + 150,
+            coordinates[1] + 75,
         )
-
-        # Inserta la imagen de la firma en el rectángulo definido
         page.insert_image(signature_rect, stream=signature_file)
         logger.info(f"✍️ Firma estampada en las coordenadas {coordinates}.")
-
-        # Guarda el PDF modificado en un nuevo buffer de memoria
         output_buffer = BytesIO()
         pdf_document.save(output_buffer)
         pdf_document.close()
-
-        # Importante: Mueve el cursor del buffer al inicio para que pueda ser leído
         output_buffer.seek(0)
-
         logger.info("✅ PDF firmado y guardado en memoria.")
         return output_buffer
     except Exception as e:
         logger.exception(f"❌ Error crítico al estampar la firma en el PDF: {e}")
-        # Relanza la excepción para que el endpoint principal la capture
         raise

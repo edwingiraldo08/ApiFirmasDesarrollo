@@ -1,197 +1,170 @@
-import io
 import importlib
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
-from pydantic import BaseModel, EmailStr
-from typing import Optional
+import os
+import logging
 import requests
+from fastapi import APIRouter, HTTPException, Body
+from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse
+from io import BytesIO
+import fitz  # PyMuPDF
+from datetime import datetime
 
-from services.storage_service_dev import StorageService
-from services.pdf_processor import PDFProcessor
-from services.appsheet_service import AppSheetService
+# Importamos los servicios que necesitamos
+from services.storage_service import storage_service
 
-class SignatureRequest(BaseModel):
-    user_id: str
-    user_name: str
-    user_email: EmailStr
-    document_url: str
-    signature_url: str
-    x: int
-    y: int
-    page_number: int = 0
-    width: Optional[int] = None
-    height: Optional[int] = None
-    document_name: Optional[str] = None
+logger = logging.getLogger("firma_api_prod")
 
+# --- Modelo de Entrada ---
+# Define la estructura de datos que esperamos recibir de AppSheet.
+class SigningRequest(BaseModel):
+    row_id: str = Field(..., description="ID de la fila en la tabla 'SolicitudesDeFirma'.")
+
+# --- Funciones de Lógica de Negocio ---
+# Estas son funciones de ayuda que el router utilizará.
+
+def _download_file(url: str) -> BytesIO:
+    """Descarga un archivo desde una URL y lo devuelve como un objeto en memoria."""
+    try:
+        response = requests.get(url, timeout=45)
+        response.raise_for_status()  # Lanza un error si la solicitud HTTP falla
+        return BytesIO(response.content)
+    except requests.RequestException as e:
+        logger.exception(f"Error descargando el archivo desde {url}: {e}")
+        raise
+
+def _place_signature_on_pdf(pdf_file: BytesIO, signature_file: BytesIO, coordinates: tuple[int, int]) -> BytesIO:
+    """Coloca una imagen de firma en la primera página de un PDF."""
+    try:
+        pdf_document = fitz.open(stream=pdf_file, filetype="pdf")
+        page = pdf_document[0]  # Trabaja sobre la primera página
+
+        # Define el rectángulo donde se insertará la firma (150x75 puntos de tamaño)
+        signature_rect = fitz.Rect(coordinates[0], coordinates[1], coordinates[0] + 150, coordinates[1] + 75)
+
+        # Inserta la imagen de la firma
+        page.insert_image(signature_rect, stream=signature_file)
+
+        # Guarda el PDF modificado en un buffer de memoria
+        output_buffer = BytesIO()
+        pdf_document.save(output_buffer)
+        pdf_document.close()
+        output_buffer.seek(0)  # Rebobina el buffer al inicio para su lectura
+        return output_buffer
+    except Exception as e:
+        logger.exception(f"Error crítico al estampar la firma en el PDF: {e}")
+        raise
+
+def _get_appsheet_data(row_id: str) -> dict:
+    """Busca en AppSheet la fila de la solicitud de firma usando el row_id."""
+    app_id = os.getenv("APP_ID")
+    api_key = os.getenv("APPSHEET_API_KEY")
+    url = f"https://api.appsheet.com/api/v2/apps/{app_id}/tables/SolicitudesDeFirma/Action"
+    headers = {"ApplicationAccessKey": api_key, "Content-Type": "application/json"}
+    data = {"Action": "Find", "Properties": {"Locale": "es-CO"}, "Rows": [{"ID_Solicitud": row_id}]}
+
+    try:
+        logger.info(f"📡 Buscando datos de firma para la solicitud: {row_id}")
+        response = requests.post(url, headers=headers, json=data, timeout=30)
+        response.raise_for_status()
+        results = response.json()
+        if not results:
+            logger.warning(f"⚠️ No se encontró ninguna solicitud con el ID: {row_id}")
+            return None
+        return results[0]
+    except requests.RequestException as e:
+        logger.exception(f"❌ Error al conectar con AppSheet para obtener datos: {e}")
+        return None
+
+def _update_appsheet_status(row_id: str, url_firmada: str, estado: str, error_msg: str = ""):
+    """Actualiza la fila original en AppSheet."""
+    app_id = os.getenv("APP_ID")
+    api_key = os.getenv("APPSHEET_API_KEY")
+    url = f"https://api.appsheet.com/api/v2/apps/{app_id}/tables/SolicitudesDeFirma/Action"
+    headers = {"ApplicationAccessKey": api_key, "Content-Type": "application/json"}
+    data = {
+        "Action": "Edit",
+        "Rows": [{"ID_Solicitud": row_id, "URL_Documento_Firmado": url_firmada, "Estado_Firma": estado, "Mensaje_Error": error_msg}]
+    }
+
+    try:
+        logger.info(f"📡 Actualizando estado de la solicitud {row_id} a '{estado}'")
+        response = requests.post(url, headers=headers, json=data, timeout=30)
+        response.raise_for_status()
+        logger.info(f"✅ Solicitud {row_id} actualizada exitosamente.")
+    except requests.RequestException as e:
+        logger.exception(f"❌ Error al actualizar la fila en AppSheet: {e}")
+
+# --- La Fábrica de Routers ---
 class RouterFactory:
-    """Fábrica de Routers Dinámicos por Usuario"""
-    
     @staticmethod
-    def create_user_router(user_id: str, appsheet_service: AppSheetService) -> APIRouter:
-        router = APIRouter(prefix=f"/{user_id}", tags=[f"Usuario: {user_id}"])
-        
-        storage_service = StorageService()
-        pdf_processor = PDFProcessor()
-        
+    def create_user_router(user_id: str) -> APIRouter:
+        router = APIRouter()
+
         try:
             user_module = importlib.import_module(f"users.{user_id}")
-            pre_process = getattr(user_module, "pre_process_signature", None)
-            post_process = getattr(user_module, "post_process_signature", None)
-        except ImportError:
-            print(f"   ⚠️  Módulo users/{user_id}.py no encontrado, usando funciones por defecto")
-            pre_process = None
-            post_process = None
-        
-        @router.post("/firmar-pdf")
-        async def firmar_pdf(request: SignatureRequest):
-            """Firma PDF con imagen de firma desde URLs"""
-            
-            print(f"\n{'='*70}")
-            print(f"📝 Procesando firma para {user_id}")
-            print(f"{'='*70}")
-            
-            user_data = appsheet_service.get_user_data(user_id)
-            appsheet_service.register_user_data(user_id, {
-                "user_id": user_id,
-                "nombre": request.user_name,
-                "email": request.user_email
-            })
-            
-            request_dict = request.model_dump()
-            
-            if pre_process:
-                print(f"   🔧 Ejecutando pre-procesamiento...")
-                request_dict = pre_process(user_data, request_dict)
-                request = SignatureRequest(**request_dict)
-            
-            pdf_bytes = RouterFactory._download_file(request.document_url)
-            signature_bytes = RouterFactory._download_file(request.signature_url)
-            
-            print(f"   ✍️  Aplicando firma en página {request.page_number} en ({request.x}, {request.y})")
-            signed_pdf_bytes = pdf_processor.add_signature_to_pdf(
-                pdf_bytes=pdf_bytes,
-                signature_bytes=signature_bytes,
-                x=request.x,
-                y=request.y,
-                page_number=request.page_number,
-                width=request.width,
-                height=request.height
-            )
-            
-            original_filename = request.document_name or "documento.pdf"
-            
-            print(f"   💾 Guardando PDF firmado...")
-            storage_result = storage_service.upload_signed_pdf(
-                pdf_bytes=signed_pdf_bytes,
-                original_filename=original_filename,
-                user_id=user_id,
-                document_name=request.document_name
-            )
-            
-            result = {
-                "success": True,
-                "user_id": user_id,
-                "signed_document_url": storage_result["file_url"],
-                "file_name": storage_result["file_name"],
-                "storage_mode": storage_result["storage_mode"]
-            }
-            
-            if post_process:
-                print(f"   🔧 Ejecutando post-procesamiento...")
-                result = post_process(user_data, result, request_dict)
-            
-            print(f"   ✅ Firma completada exitosamente")
-            print(f"   📄 URL: {result['signed_document_url']}")
-            print(f"{'='*70}\n")
-            
-            return result
-        
-        @router.post("/firmar-pdf-test")
-        async def firmar_pdf_test(
-            pdf_file: UploadFile = File(...),
-            signature_file: UploadFile = File(...),
-            user_name: str = Form(...),
-            user_email: EmailStr = Form(...),
-            x: int = Form(...),
-            y: int = Form(...),
-            page_number: int = Form(0),
-            width: Optional[int] = Form(None),
-            height: Optional[int] = Form(None)
-        ):
-            """Firma PDF con archivos subidos directamente (para pruebas)"""
-            
-            print(f"\n{'='*70}")
-            print(f"📝 TEST: Procesando firma para {user_id}")
-            print(f"{'='*70}")
-            
-            user_data = appsheet_service.get_user_data(user_id)
-            appsheet_service.register_user_data(user_id, {
-                "user_id": user_id,
-                "nombre": user_name,
-                "email": user_email
-            })
-            
-            pdf_bytes = await pdf_file.read()
-            signature_bytes = await signature_file.read()
-            
-            request_dict = {
-                "x": x,
-                "y": y,
-                "page_number": page_number,
-                "document_name": pdf_file.filename
-            }
-            
-            if pre_process:
-                print(f"   🔧 Ejecutando pre-procesamiento...")
-                request_dict = pre_process(user_data, request_dict)
-            
-            print(f"   ✍️  Aplicando firma en página {request_dict['page_number']} en ({request_dict['x']}, {request_dict['y']})")
-            signed_pdf_bytes = pdf_processor.add_signature_to_pdf(
-                pdf_bytes=pdf_bytes,
-                signature_bytes=signature_bytes,
-                x=request_dict['x'],
-                y=request_dict['y'],
-                page_number=request_dict['page_number'],
-                width=width,
-                height=height
-            )
-            
-            print(f"   💾 Guardando PDF firmado...")
-            storage_result = storage_service.upload_signed_pdf(
-                pdf_bytes=signed_pdf_bytes,
-                original_filename=pdf_file.filename,
-                user_id=user_id,
-                document_name=request_dict.get('document_name')
-            )
-            
-            result = {
-                "success": True,
-                "user_id": user_id,
-                "signed_document_url": storage_result["file_url"],
-                "file_name": storage_result["file_name"],
-                "storage_mode": storage_result["storage_mode"]
-            }
-            
-            if post_process:
-                print(f"   🔧 Ejecutando post-procesamiento...")
-                result = post_process(user_data, result, request_dict)
-            
-            print(f"   ✅ Firma completada exitosamente")
-            print(f"   📄 URL: {result['signed_document_url']}")
-            print(f"{'='*70}\n")
-            
-            return result
-        
+            pre_process = getattr(user_module, "pre_process_signature", lambda data: data)
+            post_process = getattr(user_module, "post_process_signature", lambda data: data)
+            logger.info(f"✅ Módulo de usuario '{user_id}' cargado exitosamente.")
+        except (ImportError, AttributeError):
+            logger.warning(f"⚠️ No se encontró o es inválido el módulo para '{user_id}'. Se usará la lógica por defecto.")
+            pre_process = lambda data: data
+            post_process = lambda data: data
+
+        @router.post("/procesar", tags=[f"Firma - {user_id.capitalize()}"])
+        async def firmar_documento_endpoint(payload: SigningRequest):
+            """
+            Endpoint principal que orquesta todo el proceso de firma para un usuario.
+            """
+            try:
+                # 1. OBTENER DATOS DE APPSHEET
+                datos_firma = _get_appsheet_data(payload.row_id)
+                if not datos_firma:
+                    raise HTTPException(status_code=404, detail=f"No se encontraron datos para la solicitud con ID {payload.row_id}")
+
+                # 2. PRE-PROCESAMIENTO (Lógica específica del usuario)
+                logger.info(f"🔧 Ejecutando pre-procesamiento para '{user_id}'...")
+                datos_firma = pre_process(datos_firma)
+
+                documento_url = datos_firma.get("Documento_Original")
+                firma_url = datos_firma.get("Firma_Guardada") # Asume que la firma está en la tabla de usuario relacionada
+                coords_str = datos_firma.get("Coordenadas_Firma", "100,500")
+
+                if not all([documento_url, firma_url]):
+                    raise ValueError("La URL del documento o de la firma no se encontraron en los datos de AppSheet.")
+
+                # 3. PROCESAMIENTO CENTRAL (Descarga y Firma)
+                documento_bytes = _download_file(documento_url)
+                firma_bytes = _download_file(firma_url)
+                coords_tuple = tuple(map(int, coords_str.split(',')))
+
+                logger.info("✍️ Estampando la firma en el PDF...")
+                pdf_firmado_bytes = _place_signature_on_pdf(documento_bytes, firma_bytes, coords_tuple)
+
+                # 4. ALMACENAMIENTO (Google Drive o Local)
+                logger.info(f"☁️ Subiendo el documento firmado para la radicación {payload.row_id}...")
+                url_documento_firmado = storage_service.upload_to_cloud_storage(
+                    pdf_firmado_bytes.getvalue(), user_id, payload.row_id
+                )
+
+                # 5. ACTUALIZAR APPSHEET CON EL RESULTADO
+                _update_appsheet_status(payload.row_id, url_documento_firmado, "Completado")
+
+                resultado = {
+                    "estado": "ok", 
+                    "row_id": payload.row_id, 
+                    "url_firmada": url_documento_firmado
+                }
+
+                # 6. POST-PROCESAMIENTO (Lógica específica del usuario)
+                logger.info(f"🔧 Ejecutando post-procesamiento para '{user_id}'...")
+                resultado = post_process(resultado)
+
+                logger.info(f"🎉 Proceso completado para {payload.row_id}")
+                return JSONResponse(content=resultado)
+
+            except Exception as e:
+                logger.exception(f"❌ Error fatal en el endpoint de '{user_id}' para {payload.row_id}: {e}")
+                _update_appsheet_status(payload.row_id, "", "Error", str(e))
+                raise HTTPException(status_code=500, detail=str(e))
+
         return router
-    
-    @staticmethod
-    def _download_file(url: str) -> bytes:
-        """Descarga archivo desde URL o lo lee del sistema local"""
-        
-        if url.startswith("file://"):
-            file_path = url.replace("file://", "")
-            with open(file_path, 'rb') as f:
-                return f.read()
-        
-        response = requests.get(url, timeout=30)
-        response.raise_for_status()
-        return response.content

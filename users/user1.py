@@ -1,21 +1,22 @@
-def pre_process_signature(user_data: dict, request_data: dict) -> dict:
-    print(f"   🔧 Pre-procesamiento para {user_data.get('nombre')}")
-    
-    document_name = request_data.get('document_name', '').lower()
-    
-    if 'contrato' in document_name:
-        request_data['x'] = 400
-        request_data['y'] = 700
-        print(f"   📝 Contrato detectado: firma en (400, 700)")
-    
-    return request_data
+# users/user1.py
+import logging
+logger = logging.getLogger("firma_api_prod")
 
-def post_process_signature(user_data: dict, result: dict, additional_data: dict) -> dict:
-    print(f"   🔧 Post-procesamiento para {user_data.get('nombre')}")
-    
-    result['signature_metadata'] = {
-        'user_role': 'admin',
-        'processed_by': 'user1_module'
-    }
-    
-    return result
+def pre_process_signature(datos_appsheet: dict) -> dict:
+    """
+    Modifica los datos ANTES de firmar para user1.
+    Ejemplo: user1 siempre firma los contratos en una posición específica.
+    """
+    if "contrato" in datos_appsheet.get("Documento_Original", "").lower():
+        logger.info(f"USER1: Contrato detectado. Coordenadas forzadas a (400, 750).")
+        datos_appsheet["Coordenadas_Firma"] = "400,750"
+    return datos_appsheet
+
+def post_process_signature(resultado: dict) -> dict:
+    """
+    Modifica el resultado DESPUÉS de firmar para user1.
+    Ejemplo: Añadir metadatos.
+    """
+    logger.info("USER1: Ejecutando post-procesamiento.")
+    resultado["metadata_adicional"] = {"procesado_por": "modulo_user1"}
+    return resultado

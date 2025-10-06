@@ -6,8 +6,11 @@ from fastapi import APIRouter, HTTPException, Body
 from pydantic import BaseModel, Field
 from fastapi.responses import JSONResponse
 from io import BytesIO
-import fitz  # PyMuPDF
 from datetime import datetime
+from services.document_processor import (
+    download_file as _download_file,
+    place_signature_on_pdf as _place_signature_on_pdf,
+)
 
 # Importamos los servicios que necesitamos
 from services.storage_service import storage_service
@@ -22,37 +25,7 @@ class SigningRequest(BaseModel):
 # --- Funciones de Lógica de Negocio ---
 # Estas son funciones de ayuda que el router utilizará.
 
-def _download_file(url: str) -> BytesIO:
-    """Descarga un archivo desde una URL y lo devuelve como un objeto en memoria."""
-    try:
-        response = requests.get(url, timeout=45)
-        response.raise_for_status()  # Lanza un error si la solicitud HTTP falla
-        return BytesIO(response.content)
-    except requests.RequestException as e:
-        logger.exception(f"Error descargando el archivo desde {url}: {e}")
-        raise
-
-def _place_signature_on_pdf(pdf_file: BytesIO, signature_file: BytesIO, coordinates: tuple[int, int]) -> BytesIO:
-    """Coloca una imagen de firma en la primera página de un PDF."""
-    try:
-        pdf_document = fitz.open(stream=pdf_file, filetype="pdf")
-        page = pdf_document[0]  # Trabaja sobre la primera página
-
-        # Define el rectángulo donde se insertará la firma (150x75 puntos de tamaño)
-        signature_rect = fitz.Rect(coordinates[0], coordinates[1], coordinates[0] + 150, coordinates[1] + 75)
-
-        # Inserta la imagen de la firma
-        page.insert_image(signature_rect, stream=signature_file)
-
-        # Guarda el PDF modificado en un buffer de memoria
-        output_buffer = BytesIO()
-        pdf_document.save(output_buffer)
-        pdf_document.close()
-        output_buffer.seek(0)  # Rebobina el buffer al inicio para su lectura
-        return output_buffer
-    except Exception as e:
-        logger.exception(f"Error crítico al estampar la firma en el PDF: {e}")
-        raise
+# Descarga y manipulación de PDF delegadas a services.document_processor
 
 def _get_appsheet_data(row_id: str) -> dict:
     """Busca en AppSheet la fila de la solicitud de firma usando el row_id."""
